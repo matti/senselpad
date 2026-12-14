@@ -833,6 +833,47 @@ fn render_voice(
     (out_l * v.env, out_r * v.env)
 }
 
+/// Fuse evdev multitouch, raw 20x30 capacitive blobs, and optional browser pointer drags
+/// into a single polyphonic touch slice with a live input-source label.
+pub fn fuse_touches(
+    ev: &crate::evdev::EvdevTouchSnapshot,
+    hid: &crate::hid::SenselForceSnapshot,
+    extra_pointer: Option<TouchInput>,
+) -> (Vec<TouchInput>, &'static str) {
+    let mut touches = Vec::with_capacity(MAX_VOICES + 1);
+    let mut source = if !ev.fingers.is_empty() {
+        for f in &ev.fingers {
+            touches.push(TouchInput {
+                id: f.tracking_id,
+                x: f.x,
+                y: f.y,
+                force_z: hid.force_z,
+            });
+        }
+        "EVDEV"
+    } else if !hid.cap_blobs.is_empty() {
+        for b in &hid.cap_blobs {
+            touches.push(TouchInput {
+                id: b.id,
+                x: b.x,
+                y: b.y,
+                force_z: hid.force_z.max(b.strength * 0.65),
+            });
+        }
+        "CAP20x30"
+    } else {
+        "IDLE"
+    };
+
+    if let Some(p) = extra_pointer {
+        touches.push(p);
+        if source == "IDLE" {
+            source = "PTR";
+        }
+    }
+    (touches, source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -956,5 +997,36 @@ mod tests {
         let low = run_with_z(0.05);
         let high = run_with_z(0.95);
         assert!(high > low * 1.15, "expected Z={high} > {low}");
+    }
+
+    #[test]
+    fn fuse_touches_falls_back_to_cap_blobs_when_evdev_empty() {
+        let mut ev = crate::evdev::EvdevTouchSnapshot::default();
+        let mut hid = crate::hid::SenselForceSnapshot {
+            force_z: 0.25,
+            ..Default::default()
+        };
+        hid.cap_blobs.push(crate::protocol::CapBlob {
+            id: 1000,
+            x: 0.4,
+            y: 0.8,
+            peak: 400,
+            strength: 0.7,
+        });
+
+        let (t1, src1) = fuse_touches(&ev, &hid, None);
+        assert_eq!(src1, "CAP20x30");
+        assert_eq!(t1.len(), 1);
+        assert_eq!(t1[0].id, 1000);
+
+        ev.fingers.push(crate::evdev::TouchFinger {
+            slot: 0,
+            tracking_id: 7,
+            x: 0.2,
+            y: 0.3,
+        });
+        let (t2, src2) = fuse_touches(&ev, &hid, None);
+        assert_eq!(src2, "EVDEV");
+        assert_eq!(t2[0].id, 7);
     }
 }

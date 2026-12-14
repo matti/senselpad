@@ -381,8 +381,8 @@
     document.getElementById('progBadge').textContent = `${d.program_num}: ${d.program_name}`;
     document.getElementById('audioBadge').textContent = `Audio: ${d.audio_backend}`;
     document.getElementById('hidBadge').textContent = d.hid_available
-      ? `HID: ${d.hid_fps.toFixed(1)} FPS`
-      : 'HID: unavailable';
+      ? `HID: ${d.hid_fps.toFixed(1)} FPS | SRC: ${d.input_source}`
+      : `HID: off | SRC: ${d.input_source}`;
     document.getElementById('axisHint').textContent = d.role_hint;
     document.getElementById('scaleVal').textContent = d.scale;
     document.getElementById('rootVal').textContent = d.root;

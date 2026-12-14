@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::dsp::{ActiveNote, KaossEngine, LooperState, Program, TouchInput};
+use crate::dsp::{ActiveNote, KaossEngine, LooperState, Program, fuse_touches};
 use crate::evdev::TouchpadInput;
 use crate::hid::SenselForceFeed;
 
@@ -180,17 +180,7 @@ pub fn run(
 
         let ev_snap = evdev.snapshot();
         let hid_snap = hid.snapshot();
-
-        let touches: Vec<TouchInput> = ev_snap
-            .fingers
-            .iter()
-            .map(|f| TouchInput {
-                id: f.tracking_id,
-                x: f.x,
-                y: f.y,
-                force_z: hid_snap.force_z,
-            })
-            .collect();
+        let (touches, input_source) = fuse_touches(&ev_snap, &hid_snap, None);
 
         let (
             program,
@@ -228,6 +218,7 @@ pub fn run(
         render(
             &mut out,
             audio_backend,
+            input_source,
             &ev_snap,
             &hid_snap,
             program,
@@ -257,6 +248,7 @@ pub fn run(
 fn render(
     out: &mut String,
     audio_backend: &str,
+    input_source: &str,
     ev: &crate::evdev::EvdevTouchSnapshot,
     hid: &crate::hid::SenselForceSnapshot,
     program: Program,
@@ -301,10 +293,12 @@ fn render(
     );
     let _ = writeln!(
         out,
-        "\x1b[90m{}  |  Audio: {}  |  HID:{:.1} FPS\x1b[0m\x1b[K",
+        "\x1b[90m{}  |  Audio: {}  |  HID:{:.1} FPS  SRC:{}  EV:{}\x1b[0m\x1b[K",
         program.role_hint(),
         audio_backend,
-        hid.fps
+        hid.fps,
+        input_source,
+        ev.event_count
     );
 
     let rows = hid.num_rows.max(1);
@@ -312,10 +306,10 @@ fn render(
     let scale = (hid.max_abs_cap as f32).max(240.0);
 
     let mut markers: Vec<(usize, usize)> = Vec::new();
-    for f in &ev.fingers {
-        let col = ((f.x * (cols.saturating_sub(1) as f32)).round() as usize).min(cols - 1);
+    for n in notes {
+        let col = ((n.x * (cols.saturating_sub(1) as f32)).round() as usize).min(cols - 1);
         let disp_row =
-            (((1.0 - f.y) * (rows.saturating_sub(1) as f32)).round() as usize).min(rows - 1);
+            (((1.0 - n.y) * (rows.saturating_sub(1) as f32)).round() as usize).min(rows - 1);
         markers.push((disp_row, col));
     }
 

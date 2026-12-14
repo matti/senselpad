@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::dsp::{ActiveNote, KaossEngine, Program, TouchInput};
+use crate::dsp::{ActiveNote, KaossEngine, Program, TouchInput, fuse_touches};
 use crate::evdev::TouchpadInput;
 use crate::hid::SenselForceFeed;
 use crate::protocol::json_escape;
@@ -99,31 +99,28 @@ pub fn run(
         let hid_snap = hid.snapshot();
         let ptr_snap = web_pointer.lock().map(|g| *g).unwrap_or_default();
 
-        let mut touches: Vec<TouchInput> = ev_snap
-            .fingers
-            .iter()
-            .map(|f| TouchInput {
-                id: f.tracking_id,
-                x: f.x,
-                y: f.y,
-                force_z: hid_snap.force_z,
-            })
-            .collect();
-        if ptr_snap.active {
-            touches.push(TouchInput {
-                id: 9999,
-                x: ptr_snap.x,
-                y: ptr_snap.y,
-                force_z: ptr_snap.z.max(hid_snap.force_z),
-            });
-        }
+        let ptr_touch = ptr_snap.active.then_some(TouchInput {
+            id: 9999,
+            x: ptr_snap.x,
+            y: ptr_snap.y,
+            force_z: ptr_snap.z.max(hid_snap.force_z),
+        });
+        let (touches, input_source) = fuse_touches(&ev_snap, &hid_snap, ptr_touch);
 
         let json_payload = if let Ok(mut g) = engine.lock() {
             g.update_touches(&touches, hid_snap.force_z);
             if tick.is_multiple_of(4) {
                 let notes = g.active_notes();
                 let scope = g.scope_ordered();
-                format_sse_state(&g, &notes, &scope, &ev_snap, &hid_snap, audio_backend)
+                format_sse_state(
+                    &g,
+                    &notes,
+                    &scope,
+                    &ev_snap,
+                    &hid_snap,
+                    input_source,
+                    audio_backend,
+                )
             } else {
                 String::new()
             }
@@ -318,12 +315,13 @@ fn format_sse_state(
     scope: &[f32],
     ev: &crate::evdev::EvdevTouchSnapshot,
     hid: &crate::hid::SenselForceSnapshot,
+    input_source: &str,
     audio_backend: &str,
 ) -> String {
     let mut out = String::with_capacity(4096);
     let _ = write!(
         out,
-        "{{\"program_num\":{},\"program_name\":{},\"role_hint\":{},\"scale\":{},\"root\":{},\"bpm\":{:.1},\"hold\":{},\"delay\":{},\"looper\":{},\"loop_progress\":{:.3},\"audio_backend\":{},\"evdev_available\":{},\"grabbed\":{},\"palm_count\":{},\"hid_available\":{},\"hid_idle\":{},\"hid_fps\":{:.1},\"force_z\":{:.3},\"max_abs_cap\":{},\"num_rows\":{},\"num_cols\":{},\"peak_l\":{:.3},\"peak_r\":{:.3},\"notes\":[",
+        "{{\"program_num\":{},\"program_name\":{},\"role_hint\":{},\"scale\":{},\"root\":{},\"bpm\":{:.1},\"hold\":{},\"delay\":{},\"looper\":{},\"loop_progress\":{:.3},\"audio_backend\":{},\"input_source\":{},\"evdev_available\":{},\"evdev_events\":{},\"grabbed\":{},\"palm_count\":{},\"hid_available\":{},\"hid_idle\":{},\"hid_fps\":{:.1},\"force_z\":{:.3},\"max_abs_cap\":{},\"num_rows\":{},\"num_cols\":{},\"peak_l\":{:.3},\"peak_r\":{:.3},\"notes\":[",
         g.program.number(),
         json_escape(g.program.name()),
         json_escape(g.program.role_hint()),
@@ -335,7 +333,9 @@ fn format_sse_state(
         json_escape(g.looper_state.name()),
         g.loop_progress,
         json_escape(audio_backend),
+        json_escape(input_source),
         ev.available,
+        ev.event_count,
         ev.grabbed,
         ev.palm_count,
         hid.available,

@@ -321,6 +321,168 @@ impl BaselineTracker {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CapBlob {
+    pub id: i32,
+    pub x: f32,
+    pub y: f32,
+    pub peak: i32,
+    pub strength: f32,
+}
+
+/// Extracts up to 4 stable multi-touch finger centroids directly from the 20x30
+/// mutual-capacitance matrix (with nearest-neighbor ID tracking for smooth portamento).
+pub struct BlobTracker {
+    next_id: i32,
+    prev: Vec<CapBlob>,
+}
+
+impl Default for BlobTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BlobTracker {
+    pub fn new() -> Self {
+        Self {
+            next_id: 1000,
+            prev: Vec::new(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.prev.clear();
+    }
+
+    pub fn extract(&mut self, delta: &FrameDelta) -> Vec<CapBlob> {
+        const PEAK_THRESHOLD: i32 = 95;
+        const WEIGHT_FLOOR: i32 = 32;
+        const MAX_BLOBS: usize = 4;
+
+        let rows = delta.num_rows;
+        let cols = delta.num_cols;
+        if delta.idle
+            || !delta.calibrated
+            || rows < 2
+            || cols < 2
+            || delta.mutual.len() != rows * cols
+        {
+            self.prev.clear();
+            return Vec::new();
+        }
+
+        let mut masked = vec![false; rows * cols];
+        let mut raw_blobs: Vec<(f32, f32, i32, f32)> = Vec::new();
+
+        for _ in 0..MAX_BLOBS {
+            let mut best_val = PEAK_THRESHOLD - 1;
+            let mut best_pos = None;
+            for r in 0..rows {
+                for c in 0..cols {
+                    let idx = r * cols + c;
+                    if masked[idx] {
+                        continue;
+                    }
+                    let v = delta.mutual[idx].abs();
+                    if v > best_val {
+                        best_val = v;
+                        best_pos = Some((r, c));
+                    }
+                }
+            }
+            let Some((r0, c0)) = best_pos else {
+                break;
+            };
+
+            let mut sum_w = 0.0f32;
+            let mut sum_r = 0.0f32;
+            let mut sum_c = 0.0f32;
+            for dr in -2isize..=2 {
+                for dc in -2isize..=2 {
+                    let rr = r0 as isize + dr;
+                    let cc = c0 as isize + dc;
+                    if rr >= 0 && rr < rows as isize && cc >= 0 && cc < cols as isize {
+                        let v = delta.mutual[rr as usize * cols + cc as usize].abs();
+                        if v >= WEIGHT_FLOOR {
+                            let w = v as f32;
+                            sum_w += w;
+                            sum_r += rr as f32 * w;
+                            sum_c += cc as f32 * w;
+                        }
+                    }
+                }
+            }
+
+            let r_c = if sum_w > 0.0 {
+                sum_r / sum_w
+            } else {
+                r0 as f32
+            };
+            let c_c = if sum_w > 0.0 {
+                sum_c / sum_w
+            } else {
+                c0 as f32
+            };
+
+            for dr in -3isize..=3 {
+                for dc in -3isize..=3 {
+                    let rr = r0 as isize + dr;
+                    let cc = c0 as isize + dc;
+                    if rr >= 0 && rr < rows as isize && cc >= 0 && cc < cols as isize {
+                        masked[rr as usize * cols + cc as usize] = true;
+                    }
+                }
+            }
+
+            let x = (c_c / (cols - 1) as f32).clamp(0.0, 1.0);
+            let y = (r_c / (rows - 1) as f32).clamp(0.0, 1.0);
+            let strength = ((best_val - PEAK_THRESHOLD) as f32 / 450.0).clamp(0.0, 1.0);
+            raw_blobs.push((x, y, best_val, strength));
+        }
+
+        let mut used_prev = vec![false; self.prev.len()];
+        let mut tracked = Vec::with_capacity(raw_blobs.len());
+        for (x, y, peak, strength) in raw_blobs {
+            let mut best_prev = None;
+            let mut best_dist2 = 0.25f32 * 0.25f32;
+            for (i, p) in self.prev.iter().enumerate() {
+                if used_prev[i] {
+                    continue;
+                }
+                let dx = x - p.x;
+                let dy = y - p.y;
+                let d2 = dx * dx + dy * dy;
+                if d2 <= best_dist2 {
+                    best_dist2 = d2;
+                    best_prev = Some(i);
+                }
+            }
+            let id = if let Some(pi) = best_prev {
+                used_prev[pi] = true;
+                self.prev[pi].id
+            } else {
+                let id = self.next_id;
+                self.next_id = self.next_id.wrapping_add(1);
+                if self.next_id < 1000 {
+                    self.next_id = 1000;
+                }
+                id
+            };
+            tracked.push(CapBlob {
+                id,
+                x,
+                y,
+                peak,
+                strength,
+            });
+        }
+
+        self.prev = tracked.clone();
+        tracked
+    }
+}
+
 pub fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -387,5 +549,67 @@ mod tests {
         let d2 = tracker.update(&active);
         assert!(d2.calibrated);
         assert_eq!(d2.force[0], 0);
+    }
+
+    #[test]
+    fn blob_tracker_extracts_separated_peaks_and_preserves_ids() {
+        let mut bt = BlobTracker::new();
+        let make_delta = |p1: (usize, usize, i32), p2: Option<(usize, usize, i32)>| -> FrameDelta {
+            let rows = 20usize;
+            let cols = 30usize;
+            let mut mutual = vec![0i32; rows * cols];
+            for r in 0..rows {
+                for c in 0..cols {
+                    let dr1 = r as f32 - p1.0 as f32;
+                    let dc1 = c as f32 - p1.1 as f32;
+                    let v1 = ((p1.2 as f32) * (-0.45 * (dr1 * dr1 + dc1 * dc1)).exp()) as i32;
+                    let v2 = if let Some((r2, c2, a2)) = p2 {
+                        let dr2 = r as f32 - r2 as f32;
+                        let dc2 = c as f32 - c2 as f32;
+                        ((a2 as f32) * (-0.45 * (dr2 * dr2 + dc2 * dc2)).exp()) as i32
+                    } else {
+                        0
+                    };
+                    mutual[r * cols + c] = v1 + v2;
+                }
+            }
+            FrameDelta {
+                idle: false,
+                num_rows: rows,
+                num_cols: cols,
+                frame_num: 1,
+                torn: false,
+                calibrated: true,
+                mutual,
+                force: vec![0; 10],
+                max_abs_cap: p1.2,
+                total_abs_force: 0,
+            }
+        };
+
+        // Below threshold produces 0 blobs
+        let noise = make_delta((10, 10, 50), None);
+        assert!(bt.extract(&noise).is_empty());
+
+        // Two separated blobs: top edge (row 18) and bottom edge (row 2)
+        let d1 = make_delta((18, 25, 420), Some((2, 4, 300)));
+        let b1 = bt.extract(&d1);
+        assert_eq!(b1.len(), 2);
+        assert!(
+            b1[0].y > 0.85,
+            "expected top blob y near 1.0, got {}",
+            b1[0].y
+        );
+        assert!(
+            b1[1].y < 0.2,
+            "expected bottom blob y near 0.1, got {}",
+            b1[1].y
+        );
+
+        // Sliding first peak slightly keeps its tracking ID stable
+        let d2 = make_delta((17, 24, 430), None);
+        let b2 = bt.extract(&d2);
+        assert_eq!(b2.len(), 1);
+        assert_eq!(b2[0].id, b1[0].id);
     }
 }

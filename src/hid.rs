@@ -13,8 +13,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::protocol::{
-    BaselineTracker, EXPECTED_MAGIC, PT_RVS_ACK, PT_RVS_NACK, ProtoError, REPORT_ID_PIPE,
-    StFingertipFrame, build_read_cmd, checksum8, frame_hid_packets, unframe_hid_packet,
+    BaselineTracker, BlobTracker, CapBlob, EXPECTED_MAGIC, PT_RVS_ACK, PT_RVS_NACK, ProtoError,
+    REPORT_ID_PIPE, StFingertipFrame, build_read_cmd, checksum8, frame_hid_packets,
+    unframe_hid_packet,
 };
 
 const PT_READ_ACK: u8 = 1;
@@ -23,6 +24,7 @@ const PT_READ_NACK: u8 = 2;
 #[derive(Debug, Clone)]
 pub struct SenselForceSnapshot {
     pub available: bool,
+    pub calibrated: bool,
     pub hidraw_path: String,
     pub idle: bool,
     pub force_z: f32,
@@ -33,12 +35,14 @@ pub struct SenselForceSnapshot {
     pub num_cols: usize,
     pub mutual: Vec<i32>,
     pub force_deltas: [i32; 10],
+    pub cap_blobs: Vec<CapBlob>,
 }
 
 impl Default for SenselForceSnapshot {
     fn default() -> Self {
         Self {
             available: false,
+            calibrated: false,
             hidraw_path: String::new(),
             idle: true,
             force_z: 0.0,
@@ -49,6 +53,7 @@ impl Default for SenselForceSnapshot {
             num_cols: 30,
             mutual: vec![0; 600],
             force_deltas: [0; 10],
+            cap_blobs: Vec::new(),
         }
     }
 }
@@ -120,6 +125,7 @@ fn run_hid_loop(
     stop: Arc<AtomicBool>,
 ) {
     let mut tracker = BaselineTracker::new(5);
+    let mut blobs = BlobTracker::new();
     let mut fps = 0.0f64;
     let mut frames = 0u32;
     let mut timer = Instant::now();
@@ -127,6 +133,7 @@ fn run_hid_loop(
     while !stop.load(Ordering::Relaxed) {
         if tare_req.swap(false, Ordering::Relaxed) {
             tracker.reset();
+            blobs.reset();
         }
         let Ok(frame) = client.read_live_frame() else {
             thread::sleep(Duration::from_millis(20));
@@ -134,6 +141,7 @@ fn run_hid_loop(
         };
 
         let delta = tracker.update(&frame);
+        let cap_blobs = blobs.extract(&delta);
         frames += 1;
         let elapsed = timer.elapsed();
         if elapsed >= Duration::from_millis(500) {
@@ -156,6 +164,7 @@ fn run_hid_loop(
 
         if let Ok(mut guard) = snapshot.lock() {
             guard.available = true;
+            guard.calibrated = delta.calibrated;
             guard.idle = delta.idle;
             guard.force_z = force_z;
             guard.total_abs_force = delta.total_abs_force;
@@ -165,6 +174,7 @@ fn run_hid_loop(
             guard.num_cols = delta.num_cols;
             guard.mutual = delta.mutual;
             guard.force_deltas = force_deltas;
+            guard.cap_blobs = cap_blobs;
         }
 
         if delta.idle {
