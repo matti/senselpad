@@ -1,50 +1,60 @@
 # senselpad
 
-[![CI](https://github.com/perkelelabs/senselpad/actions/workflows/ci.yml/badge.svg)](https://github.com/perkelelabs/senselpad/actions/workflows/ci.yml)
+Pure 100% Rust terminal Korg Kaoss Pad **Live Audio FX + EQ Processor** and polyphonic synthesizer for Sensel/Cirque haptic touchpads on Linux (`2C2F:*`, built for ThinkPad X1 Carbon Gen 14 `SNSL0035:00 2C2F:0035` / `AN1`).
 
-Korg Kaoss Pad-inspired expressive multi-touch and pressure synthesizer + 4-bar phrase looper for Sensel/Cirque haptic touchpads on Linux (`2C2F:*`, built for ThinkPad X1 Carbon Gen 14 `SNSL0035:00 2C2F:0035` / `AN1`).
+Zero web UI. Zero bloat (`libc` is the only crate dependency).
 
 ![senselpad architecture](docs/senselpad-demo.svg)
 
-## Concept
+## What It Does
 
-Touchpad sensors normally only drive a desktop cursor. `senselpad` fuses two live Linux streams simultaneously:
+Start `senselpad`, hit play on Spotify, and sculpt the live sound directly from your touchpad:
 
-1. **`evdev` multi-touch (`ABS_MT_*`):** up to 4 simultaneous finger voices (`X` = scale-quantized pitch, `Y` = filter/timbre/modulation), with optional exclusive `EVIOCGRAB` (`g` key) so dragging on the touchpad does not move your desktop pointer. `MT_TOOL_PALM` contacts are automatically ignored.
-2. **Strictly read-only Sensel HID Report ID 9 (`0x020F`):** streams the raw `20x30` capacitive matrix for the live pad glow and sums the `10` perimeter force sensors (`F0..F9`) into continuous pressure expression `Z` (filter resonance, overdrive, FM bloom, stutter, swell).
+1. **Automatic PipeWire FX Routing:** `senselpad` creates a temporary 48 kHz `float32le` virtual sink (`senselpad_fx`), automatically moves Spotify (or any `--app NAME` / `--all` stream) into its real-time Rust DSP chain, streams the processed stereo audio out to your speakers/headphones, and cleanly restores every stream back to the hardware sink on exit.
+2. **Touchpad X/Y/Z Hardware Fusion:** combines `evdev` multi-touch (`EVIOCGRAB` enabled by default, toggle with `g`), a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and 10 perimeter force sensors summed into continuous expression `Z`.
+3. **24-Bit Terminal Console + Live 20-Band Spectrum:** glowing capacitive heatmap, finger crosshairs, exact live Hz/dB/Q readouts, `45 Hz .. 14 kHz` log-spaced spectrum analyzer, `IN`/`OUT` VU meters, `HOLD` latch (`Space`), and clean dry `BYPASS` (`b`).
 
-Stereo 48 kHz `f32` audio streams straight into PipeWire via `pw-cat` (with `aplay` fallback) using only `libc` as a crate dependency.
-
-## 8 Built-in Programs
+## 8 Live Audio FX & EQ Programs (`fx` mode, default)
 
 | Key | Name | X Axis | Y Axis | Force Z |
 |---|---|---|---|---|
-| `1` | **Acid 303** | Bass pitch | 2-pole SVF cutoff | Resonance + overdrive |
-| `2` | **Supersaw** | Lead pitch | Filter brightness | Vibrato + crunch |
-| `3` | **Space Pad** | Poly chord voice | Shimmer brightness | Harmonic swell |
-| `4` | **FM Glass** | Bell pitch | FM mod index | Overtone bloom |
-| `5` | **Kaoss Arp** | Arp root note | Filter + octave hop | 16th-note gate punch |
-| `6` | **Glitch Grain** | Base pitch | Sample crush depth | Pitch chaos + stutter |
-| `7` | **Dub Chord** | Minor 7th stab | Band/LP filter sweep | Tape saturation |
-| `8` | **Sub Drone** | Deep sub + fifth | Formant sweep | Analog noise grit |
+| `1` | **DJ LP/HP Filter** | Lowpass (left) <-> Flat <-> Highpass (right) | Resonance `Q` | Analog `tanh` drive |
+| `2` | **3-Band Isolator** | Low `<250Hz` <-> Mid `<2.8k` <-> High | `-24 dB` Kill .. `+12 dB` Boost | Low-mid punch |
+| `3` | **Parametric EQ** | `55 Hz .. 12 kHz` log sweep | `-20 dB` Cut .. `+18 dB` Boost | Band sharpness `Q` |
+| `4` | **Vocal Formant** | Vowel morph `A-E-I-O-U` | Formant resonance | Bite & drive |
+| `5` | **Dub Echo Send** | Beat sync (`1/16 .. 1/2`) | Feedback + tape damping | Echo throw send |
+| `6` | **Beat Roll/Loop** | Stutter roll (`1/32 .. 1/2` bar) | Lowpass sweep | Bitcrush grit |
+| `7` | **Bitcrush Lo-Fi** | Sample-rate crush (`48k .. 1.3k`) | Bit depth (`16 .. 3 bit`) | Vinyl saturation |
+| `8` | **Jet Flanger** | Comb delay (`0.35 .. 7.8 ms`) | Resonant feedback | Stereo jet depth |
 
-Performance FX and controls:
-- **8 Scales (`s`):** Min Pent, Dorian, Phrygian, Maj Pent, Hirajoshi, Harm Min, Chromatic, Ribbon Free (`r` cycles root `C..B`).
-- **Hold Latch (`Space` / `h`):** freezes active voices at their current X/Y/Z when lifting your fingers.
-- **BPM-Synced Ping-Pong Delay (`d`):** OFF -> SPACE -> DUB -> INF (`+`/`-` adjusts 60..200 BPM).
-- **4-Bar Stereo Looper (`l` / `c`):** EMPTY -> REC -> PLAY -> OVERDUB -> PLAY (`c` clears loop).
+Press **`m`** at any time to switch into **Synth Mode** (8 standalone polyphonic synths + BPM ping-pong delay + 4-bar overdub looper).
 
-## Quick Start
+## Usage
 
-### 1. Permissions
+```sh
+# Route Spotify through live Kaoss EQ/FX (default mode)
+senselpad
 
-Grant your user (`input` group) read/write access to `/dev/hidraw*` and read access to `/dev/input/event*`:
+# Start immediately with 3-Band Isolator EQ or Parametric EQ
+senselpad fx --program 2
+senselpad fx --program 3
 
-```udev
-SUBSYSTEM=="hidraw", SUBSYSTEMS=="hid", ATTRS{id/vendor}=="2c2f", GROUP="input", MODE="0660"
+# Route ALL desktop audio (Spotify, browser, etc.)
+senselpad fx --all
+
+# Route a specific PipeWire app
+senselpad fx --app firefox
+
+# Standalone 48 kHz polyphonic synth + 4-bar looper
+senselpad synth
+
+# Passive listen without grabbing desktop mouse cursor
+senselpad --no-grab
 ```
 
-### 2. Build and Install
+## Build & Install
+
+Inside Podman (or any standard Rust toolchain):
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
@@ -52,21 +62,7 @@ cargo build --release
 ./install.sh
 ```
 
-### 3. Play
-
-```sh
-# Terminal Kaoss Pad (grabs physical touchpad by default, press 'g' to release/regrab)
-senselpad
-
-# Neon KP3 Web UI (http://127.0.0.1:8770/, supports both physical touchpad and browser mouse drag)
-senselpad web
-
-# Without grabbing desktop cursor (passive listen mode)
-senselpad tui --no-grab
-
-# List all 8 programs
-senselpad programs
-```
+Ensure your user is in the `input` group so `/dev/hidraw*` and `/dev/input/event*` are readable.
 
 ## License
 

@@ -13,5 +13,6 @@ fi
 mkdir -p "$(dirname "$BIN_DST")"
 install -m 0755 "$BIN_SRC" "$BIN_DST"
 echo "Installed $BIN_DST"
-echo "Run: senselpad"
-echo "     senselpad web"
+echo "Run: senselpad          # Route Spotify through live Kaoss EQ/FX"
+echo "     senselpad fx --all # Route all desktop audio through Kaoss EQ/FX"
+echo "     senselpad synth    # Standalone polyphonic Kaoss synth"

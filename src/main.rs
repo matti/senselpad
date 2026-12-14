@@ -1,31 +1,12 @@
 //! Main entrypoint for `senselpad`.
 
-use std::sync::{Arc, Mutex};
-
-use senselpad::audio::AudioEngine;
-use senselpad::cli::{Command, SynthOpts, help_text, parse_args};
-use senselpad::dsp::{KaossEngine, Program};
+use senselpad::audio::AudioSession;
+use senselpad::cli::{Command, help_text, parse_args};
+use senselpad::dsp::Program;
 use senselpad::evdev::TouchpadInput;
+use senselpad::fx::FxProgram;
 use senselpad::hid::SenselForceFeed;
-use senselpad::{tui, web};
-
-fn build_runtime(
-    opts: &SynthOpts,
-) -> (
-    Arc<Mutex<KaossEngine>>,
-    Arc<TouchpadInput>,
-    Arc<SenselForceFeed>,
-    AudioEngine,
-) {
-    let mut dsp = KaossEngine::new();
-    dsp.set_program(opts.program);
-    dsp.set_bpm(f32::from(opts.bpm));
-    let engine = Arc::new(Mutex::new(dsp));
-    let evdev = Arc::new(TouchpadInput::start(opts.grab));
-    let hid = Arc::new(SenselForceFeed::start());
-    let audio = AudioEngine::start(Arc::clone(&engine), opts.audio);
-    (engine, evdev, hid, audio)
-}
+use senselpad::tui;
 
 fn main() {
     let cmd = match parse_args(std::env::args()) {
@@ -44,26 +25,30 @@ fn main() {
             println!("senselpad {}", env!("CARGO_PKG_VERSION"));
         }
         Command::Programs => {
-            println!("senselpad built-in programs (1..8):");
+            println!("=== FX / EQ Programs (default FX mode, keys 1..8) ===");
+            for p in FxProgram::ALL {
+                println!("  {}  {:<16}  {}", p.number(), p.name(), p.role_hint());
+            }
+            println!("\n=== Synth Programs (press [m] for Synth mode, keys 1..8) ===");
             for p in Program::ALL {
-                println!("  {}  {:<13}  {}", p.number(), p.name(), p.role_hint());
+                println!("  {}  {:<16}  {}", p.number(), p.name(), p.role_hint());
             }
         }
-        Command::Tui(opts) => {
-            let (engine, evdev, hid, audio) = build_runtime(&opts);
-            let res = tui::run(engine, &evdev, &hid, &audio.active_backend);
-            drop(audio);
+        Command::Run(opts) => {
+            let evdev = TouchpadInput::start(opts.grab);
+            let hid = SenselForceFeed::start();
+            let session = AudioSession::start(
+                opts.mode,
+                opts.filter,
+                f32::from(opts.bpm),
+                opts.fx_program,
+                opts.synth_program,
+                opts.audio,
+            );
+            let res = tui::run(&session, &evdev, &hid);
+            drop(session);
             drop(evdev);
             drop(hid);
-            if let Err(e) = res {
-                eprintln!("error: {e}");
-                std::process::exit(1);
-            }
-        }
-        Command::Web { port, opts } => {
-            let (engine, evdev, hid, audio) = build_runtime(&opts);
-            let res = web::run(port, engine, evdev, hid, &audio.active_backend);
-            drop(audio);
             if let Err(e) = res {
                 eprintln!("error: {e}");
                 std::process::exit(1);

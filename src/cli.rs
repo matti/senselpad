@@ -1,19 +1,29 @@
 //! Pure CLI argument parser for `senselpad`.
 
 use crate::dsp::Program;
+use crate::fx::FxProgram;
+use crate::pipewire::AppFilter;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SynthOpts {
+pub enum PlayMode {
+    Fx,
+    Synth,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunOpts {
+    pub mode: PlayMode,
+    pub filter: AppFilter,
     pub grab: bool,
     pub audio: bool,
     pub bpm: u16,
-    pub program: Program,
+    pub fx_program: FxProgram,
+    pub synth_program: Program,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Tui(SynthOpts),
-    Web { port: u16, opts: SynthOpts },
+    Run(RunOpts),
     Programs,
     Help,
     Version,
@@ -30,11 +40,14 @@ where
         .map(|s| s.as_ref().to_owned())
         .collect();
     if raw.is_empty() {
-        return Ok(Command::Tui(SynthOpts {
+        return Ok(Command::Run(RunOpts {
+            mode: PlayMode::Fx,
+            filter: AppFilter::App("spotify".to_owned()),
             grab: true,
             audio: true,
             bpm: 124,
-            program: Program::AcidBass,
+            fx_program: FxProgram::DjFilter,
+            synth_program: Program::AcidBass,
         }));
     }
 
@@ -46,22 +59,35 @@ where
         _ => {}
     }
 
-    let (mode, start_idx, default_grab) = match first {
-        "tui" => ("tui", 1, true),
-        "web" => ("web", 1, false),
-        s if s.starts_with('-') => ("tui", 0, true),
+    let (mut mode, start_idx) = match first {
+        "fx" | "eq" | "tui" => (PlayMode::Fx, 1),
+        "synth" => (PlayMode::Synth, 1),
+        s if s.starts_with('-') => (PlayMode::Fx, 0),
         other => return Err(format!("unknown subcommand `{other}` (run with --help)")),
     };
 
-    let mut grab = default_grab;
+    let mut filter = AppFilter::App("spotify".to_owned());
+    let mut grab = true;
     let mut audio = true;
     let mut bpm = 124u16;
-    let mut program = Program::AcidBass;
-    let mut port = 8770u16;
+    let mut fx_program = FxProgram::DjFilter;
+    let mut synth_program = Program::AcidBass;
 
     let mut i = start_idx;
     while i < raw.len() {
         match raw[i].as_str() {
+            "--app" => {
+                let val = raw
+                    .get(i + 1)
+                    .ok_or_else(|| "missing app name after --app".to_owned())?;
+                filter = AppFilter::App(val.clone());
+                mode = PlayMode::Fx;
+                i += 1;
+            }
+            "--all" => {
+                filter = AppFilter::All;
+                mode = PlayMode::Fx;
+            }
             "--grab" => grab = true,
             "--no-grab" => grab = false,
             "--no-audio" => audio = false,
@@ -82,18 +108,10 @@ where
                 let num: u8 = val
                     .parse()
                     .map_err(|_| format!("invalid program `{val}` (expected 1..8)"))?;
-                program = Program::from_number(num)
+                fx_program = FxProgram::from_number(num)
                     .ok_or_else(|| format!("program out of range `{num}` (expected 1..8)"))?;
-                i += 1;
-            }
-            "--port" if mode == "web" => {
-                let val = raw
-                    .get(i + 1)
-                    .ok_or_else(|| "missing value after --port".to_owned())?;
-                port = val.parse().map_err(|_| format!("invalid port `{val}`"))?;
-                if port == 0 {
-                    return Err("port must be 1..65535".to_owned());
-                }
+                synth_program = Program::from_number(num)
+                    .ok_or_else(|| format!("program out of range `{num}` (expected 1..8)"))?;
                 i += 1;
             }
             "--help" | "-h" => return Ok(Command::Help),
@@ -103,44 +121,44 @@ where
         i += 1;
     }
 
-    let opts = SynthOpts {
+    Ok(Command::Run(RunOpts {
+        mode,
+        filter,
         grab,
         audio,
         bpm,
-        program,
-    };
-    if mode == "web" {
-        Ok(Command::Web { port, opts })
-    } else {
-        Ok(Command::Tui(opts))
-    }
+        fx_program,
+        synth_program,
+    }))
 }
 
 pub fn help_text() -> &'static str {
-    "senselpad - Korg Kaoss Pad-inspired expressive synth for Sensel/Cirque haptic touchpads
+    "senselpad - Pure Rust Korg Kaoss Pad Live Audio FX/EQ & Synth for Sensel/Cirque touchpads
 
 USAGE:
   senselpad [OPTIONS]
-  senselpad tui [--no-grab] [--no-audio] [--bpm 60..200] [--program 1..8]
-  senselpad web [--port 8770] [--grab | --no-grab] [--no-audio] [--bpm 60..200] [--program 1..8]
+  senselpad fx [--app <name> | --all] [--no-grab] [--no-audio] [--bpm 60..200] [--program 1..8]
+  senselpad synth [--no-grab] [--no-audio] [--bpm 60..200] [--program 1..8]
   senselpad programs
 
 MODES:
-  tui        Terminal Kaoss Pad visualizer + keyboard control (grabs touchpad by default)
-  web        Localhost neon KP3 web UI with interactive XY pad + live 20x30 heatmap
-  programs   List the 8 built-in synth/effect programs
+  fx (default)   Route Spotify (or --app NAME / --all) through Kaoss EQ & FX to speakers
+  synth          48 kHz stereo polyphonic Kaoss synthesizer + 4-bar looper
+  programs       List all 8 FX/EQ programs and 8 synth programs
 
-KEYS (TUI & WEB):
-  1..8       Select synth program
-  Space / h  Toggle HOLD (latch active voices)
-  l          Cycle 4-bar Looper (EMPTY -> REC -> PLAY -> OVERDUB)
-  c          Clear Looper
-  s / r      Cycle musical scale / root note
-  d          Cycle ping-pong delay (OFF -> SPACE -> DUB -> INF)
-  + / -      Adjust BPM
+KEYS:
+  1..8       Select FX/EQ program (or synth program in Synth mode)
+  m          Toggle FX (PipeWire audio) / SYNTH mode live
+  Space / h  HOLD latch (lock EQ/FX position or synth note)
+  b          Clean dry bypass (in FX mode)
+  l / c      Cycle / clear 4-bar Looper (Synth mode)
+  s / r      Cycle scale / root note (Synth mode)
+  d          Cycle ping-pong delay (Synth mode)
+  a          Rescan & attach matching PipeWire audio streams
   g          Toggle exclusive touchpad grab (EVIOCGRAB)
   t          Tare resting force baseline
-  q / Esc    Quit (releases grab cleanly)
+  + / -      Adjust BPM
+  q / Esc    Quit cleanly and restore all audio streams to hardware sink
 "
 }
 
@@ -149,43 +167,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_tui_and_web_defaults_and_flags() {
+    fn parses_default_fx_all_and_synth_flags() {
         assert_eq!(
             parse_args(["senselpad"]).unwrap(),
-            Command::Tui(SynthOpts {
+            Command::Run(RunOpts {
+                mode: PlayMode::Fx,
+                filter: AppFilter::App("spotify".to_owned()),
                 grab: true,
                 audio: true,
                 bpm: 124,
-                program: Program::AcidBass,
+                fx_program: FxProgram::DjFilter,
+                synth_program: Program::AcidBass,
             })
         );
+
         assert_eq!(
-            parse_args([
-                "senselpad",
-                "web",
-                "--port",
-                "18770",
-                "--no-audio",
-                "--program",
-                "4"
-            ])
-            .unwrap(),
-            Command::Web {
-                port: 18770,
-                opts: SynthOpts {
-                    grab: false,
-                    audio: false,
-                    bpm: 124,
-                    program: Program::FmGlassBell,
-                }
-            }
+            parse_args(["senselpad", "fx", "--all", "--program", "2", "--no-grab"]).unwrap(),
+            Command::Run(RunOpts {
+                mode: PlayMode::Fx,
+                filter: AppFilter::All,
+                grab: false,
+                audio: true,
+                bpm: 124,
+                fx_program: FxProgram::IsolatorEq,
+                synth_program: Program::SupersawLead,
+            })
+        );
+
+        assert_eq!(
+            parse_args(["senselpad", "synth", "--bpm", "138"]).unwrap(),
+            Command::Run(RunOpts {
+                mode: PlayMode::Synth,
+                filter: AppFilter::App("spotify".to_owned()),
+                grab: true,
+                audio: true,
+                bpm: 138,
+                fx_program: FxProgram::DjFilter,
+                synth_program: Program::AcidBass,
+            })
         );
     }
 
     #[test]
-    fn rejects_bad_flags() {
-        assert!(parse_args(["senselpad", "nope"]).is_err());
+    fn rejects_invalid_args() {
+        assert!(parse_args(["senselpad", "web"]).is_err());
         assert!(parse_args(["senselpad", "--program", "9"]).is_err());
-        assert!(parse_args(["senselpad", "web", "--port", "0"]).is_err());
+        assert!(parse_args(["senselpad", "--app"]).is_err());
     }
 }
