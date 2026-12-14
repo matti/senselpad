@@ -13,16 +13,16 @@ fn build_runtime(
     opts: &SynthOpts,
 ) -> (
     Arc<Mutex<KaossEngine>>,
-    TouchpadInput,
-    SenselForceFeed,
+    Arc<TouchpadInput>,
+    Arc<SenselForceFeed>,
     AudioEngine,
 ) {
     let mut dsp = KaossEngine::new();
     dsp.set_program(opts.program);
     dsp.set_bpm(f32::from(opts.bpm));
     let engine = Arc::new(Mutex::new(dsp));
-    let evdev = TouchpadInput::start(opts.grab);
-    let hid = SenselForceFeed::start();
+    let evdev = Arc::new(TouchpadInput::start(opts.grab));
+    let hid = Arc::new(SenselForceFeed::start());
     let audio = AudioEngine::start(Arc::clone(&engine), opts.audio);
     (engine, evdev, hid, audio)
 }
@@ -62,10 +62,8 @@ fn main() {
         }
         Command::Web { port, opts } => {
             let (engine, evdev, hid, audio) = build_runtime(&opts);
-            let res = web::run(port, engine, &evdev, &hid, &audio.active_backend);
+            let res = web::run(port, engine, evdev, hid, &audio.active_backend);
             drop(audio);
-            drop(evdev);
-            drop(hid);
             if let Err(e) = res {
                 eprintln!("error: {e}");
                 std::process::exit(1);

@@ -1,4 +1,4 @@
-//! Zero-dependency HTTP + SSE server for `senselpad web`.
+//! Zero-dependency non-blocking HTTP + SSE server for `senselpad web`.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -32,8 +32,8 @@ struct WebPointer {
 pub fn run(
     port: u16,
     engine: Arc<Mutex<KaossEngine>>,
-    evdev: &TouchpadInput,
-    hid: &SenselForceFeed,
+    evdev: Arc<TouchpadInput>,
+    hid: Arc<SenselForceFeed>,
     audio_backend: &str,
 ) -> Result<(), String> {
     STOP_WEB.store(false, Ordering::Relaxed);
@@ -54,16 +54,47 @@ pub fn run(
     let subscribers: Arc<Mutex<Vec<TcpStream>>> = Arc::new(Mutex::new(Vec::new()));
     let web_pointer: Arc<Mutex<WebPointer>> = Arc::new(Mutex::new(WebPointer::default()));
 
-    // Keep-alive audio / DSP control feeder running on main loop and broadcast SSE
-    while !STOP_WEB.load(Ordering::Relaxed) {
-        while let Ok((stream, _)) = listener.accept() {
-            let eng = Arc::clone(&engine);
-            let subs = Arc::clone(&subscribers);
-            let ptr = Arc::clone(&web_pointer);
-            let _ = stream.set_nonblocking(false);
-            handle_http_client(stream, eng, subs, ptr, evdev, hid);
-        }
+    // Accept HTTP requests on a dedicated thread so idle browser preconnect sockets
+    // never stall real-time touch processing or SSE streaming.
+    let accept_handle = {
+        let engine = Arc::clone(&engine);
+        let subscribers = Arc::clone(&subscribers);
+        let web_pointer = Arc::clone(&web_pointer);
+        let evdev = Arc::clone(&evdev);
+        let hid = Arc::clone(&hid);
+        thread::spawn(move || {
+            while !STOP_WEB.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let engine = Arc::clone(&engine);
+                        let subscribers = Arc::clone(&subscribers);
+                        let web_pointer = Arc::clone(&web_pointer);
+                        let evdev = Arc::clone(&evdev);
+                        let hid = Arc::clone(&hid);
+                        thread::spawn(move || {
+                            handle_http_client(
+                                stream,
+                                engine,
+                                subscribers,
+                                web_pointer,
+                                evdev,
+                                hid,
+                            );
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                }
+            }
+        })
+    };
 
+    let mut tick: u32 = 0;
+    while !STOP_WEB.load(Ordering::Relaxed) {
         let ev_snap = evdev.snapshot();
         let hid_snap = hid.snapshot();
         let ptr_snap = web_pointer.lock().map(|g| *g).unwrap_or_default();
@@ -89,9 +120,13 @@ pub fn run(
 
         let json_payload = if let Ok(mut g) = engine.lock() {
             g.update_touches(&touches, hid_snap.force_z);
-            let notes = g.active_notes();
-            let scope = g.scope_ordered();
-            format_sse_state(&g, &notes, &scope, &ev_snap, &hid_snap, audio_backend)
+            if tick.is_multiple_of(4) {
+                let notes = g.active_notes();
+                let scope = g.scope_ordered();
+                format_sse_state(&g, &notes, &scope, &ev_snap, &hid_snap, audio_backend)
+            } else {
+                String::new()
+            }
         } else {
             String::new()
         };
@@ -103,9 +138,11 @@ pub fn run(
             subs.retain_mut(|s| s.write_all(msg.as_bytes()).is_ok());
         }
 
-        thread::sleep(Duration::from_millis(33));
+        tick = tick.wrapping_add(1);
+        thread::sleep(Duration::from_millis(8));
     }
 
+    let _ = accept_handle.join();
     Ok(())
 }
 
@@ -127,9 +164,13 @@ fn handle_http_client(
     engine: Arc<Mutex<KaossEngine>>,
     subscribers: Arc<Mutex<Vec<TcpStream>>>,
     web_pointer: Arc<Mutex<WebPointer>>,
-    evdev: &TouchpadInput,
-    hid: &SenselForceFeed,
+    evdev: Arc<TouchpadInput>,
+    hid: Arc<SenselForceFeed>,
 ) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+
     let Ok(cloned) = stream.try_clone() else {
         return;
     };
@@ -160,6 +201,7 @@ fn handle_http_client(
             let _ = stream.write_all(INDEX_HTML.as_bytes());
         }
         ("GET", "/events") => {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
             let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n";
             if stream.write_all(hdr.as_bytes()).is_ok()
                 && let Ok(mut guard) = subscribers.lock()
@@ -281,7 +323,7 @@ fn format_sse_state(
     let mut out = String::with_capacity(4096);
     let _ = write!(
         out,
-        "{{\"program_num\":{},\"program_name\":{},\"role_hint\":{},\"scale\":{},\"root\":{},\"bpm\":{:.1},\"hold\":{},\"delay\":{},\"looper\":{},\"loop_progress\":{:.3},\"audio_backend\":{},\"grabbed\":{},\"palm_count\":{},\"hid_available\":{},\"hid_idle\":{},\"hid_fps\":{:.1},\"force_z\":{:.3},\"max_abs_cap\":{},\"num_rows\":{},\"num_cols\":{},\"peak_l\":{:.3},\"peak_r\":{:.3},\"notes\":[",
+        "{{\"program_num\":{},\"program_name\":{},\"role_hint\":{},\"scale\":{},\"root\":{},\"bpm\":{:.1},\"hold\":{},\"delay\":{},\"looper\":{},\"loop_progress\":{:.3},\"audio_backend\":{},\"evdev_available\":{},\"grabbed\":{},\"palm_count\":{},\"hid_available\":{},\"hid_idle\":{},\"hid_fps\":{:.1},\"force_z\":{:.3},\"max_abs_cap\":{},\"num_rows\":{},\"num_cols\":{},\"peak_l\":{:.3},\"peak_r\":{:.3},\"notes\":[",
         g.program.number(),
         json_escape(g.program.name()),
         json_escape(g.program.role_hint()),
@@ -293,6 +335,7 @@ fn format_sse_state(
         json_escape(g.looper_state.name()),
         g.loop_progress,
         json_escape(audio_backend),
+        ev.available,
         ev.grabbed,
         ev.palm_count,
         hid.available,

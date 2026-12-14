@@ -553,8 +553,8 @@ impl KaossEngine {
                 synth_r += sr;
             }
 
-            synth_l *= 0.45;
-            synth_r *= 0.45;
+            synth_l *= 0.78;
+            synth_r *= 0.78;
 
             // Ping-pong stereo delay
             let read_l = (self.delay_pos + MAX_DELAY_SAMPLES - del_l_samps) % MAX_DELAY_SAMPLES;
@@ -604,8 +604,8 @@ impl KaossEngine {
                 _ => {}
             }
 
-            let out_l = (mix_l * 0.9).tanh().clamp(-0.99, 0.99);
-            let out_r = (mix_r * 0.9).tanh().clamp(-0.99, 0.99);
+            let out_l = (mix_l * 1.15).tanh().clamp(-0.99, 0.99);
+            let out_r = (mix_r * 1.15).tanh().clamp(-0.99, 0.99);
             pair[0] = out_l;
             pair[1] = out_r;
 
@@ -693,7 +693,7 @@ fn render_voice(
             let sig = saw(p0) * 0.55 + pulse(p2, 0.35 + y * 0.15) * 0.25 + (p1 * TAU).sin() * 0.4;
             let drive = 1.0 + z * 2.5;
             let shaped = (sig * drive).tanh();
-            let cut = 110.0 * (65.0f32).powf(y) + z * 900.0;
+            let cut = 180.0 * (42.0f32).powf(y) + z * 900.0;
             (shaped, shaped * 0.96, cut, (0.35 + z * 0.55).min(0.9))
         }
         Program::SupersawLead => {

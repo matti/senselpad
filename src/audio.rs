@@ -1,6 +1,7 @@
 //! PipeWire (`pw-cat`) / ALSA (`aplay`) stereo 48 kHz float32 audio stream driver.
 
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -97,6 +98,10 @@ fn run_audio_loop(
     let mut pcm = [0.0f32; BLOCK_FRAMES * 2];
     let mut bytes = [0u8; BLOCK_FRAMES * 2 * 4];
     let mut stdin = child.as_mut().and_then(|c| c.stdin.take());
+    if let Some(ref w) = stdin {
+        // Keep kernel pipe buffer small (~10 ms at 48 kHz stereo f32) for responsive touch latency.
+        let _ = unsafe { libc::fcntl(w.as_raw_fd(), libc::F_SETPIPE_SZ, 4096) };
+    }
     let block_dur = Duration::from_micros(((BLOCK_FRAMES as f64 / 48_000.0) * 1_000_000.0) as u64);
     let mut next_tick = Instant::now();
 
