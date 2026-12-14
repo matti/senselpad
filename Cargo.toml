@@ -1,0 +1,11 @@
+[package]
+name = "senselpad"
+version = "0.1.0"
+edition = "2024"
+description = "Korg Kaoss Pad-inspired multi-touch and pressure synthesizer for Sensel/Cirque haptic touchpads on Linux"
+repository = "https://github.com/perkelelabs/senselpad"
+license = "MIT"
+publish = false
+
+[dependencies]
+libc = "0.2"
