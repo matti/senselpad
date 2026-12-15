@@ -212,9 +212,6 @@ pub fn run(
                         }
                     }
                     b'a' | b'A' => session.rescan_apps(),
-                    b'g' | b'G' => {
-                        let _ = evdev.toggle_grab();
-                    }
                     b't' | b'T' => hid.tare(),
                     _ => {}
                 }
@@ -333,11 +330,6 @@ fn render(
     } else {
         "\x1b[90m hold \x1b[0m"
     };
-    let grab_badge = if ev.grabbed {
-        "\x1b[1;30;42m GRABBED \x1b[0m"
-    } else {
-        "\x1b[1;30;43m PASSIVE \x1b[0m"
-    };
 
     let (prog_line, hint_line) = match ui.mode {
         PlayMode::Fx => {
@@ -350,7 +342,7 @@ fn render(
             };
             (
                 format!(
-                    "\x1b[1m{}: {}\x1b[0m  {bypass_badge}  {hold_badge}  {grab_badge}  {:.0} BPM",
+                    "\x1b[1m{}: {}\x1b[0m  {bypass_badge}  {hold_badge}  {:.0} BPM",
                     ui.fx_prog.number(),
                     ui.fx_prog.name(),
                     ui.bpm
@@ -377,7 +369,7 @@ fn render(
             };
             (
                 format!(
-                    "\x1b[1m{}: {}\x1b[0m  {} ({})  DLY:{}  {hold_badge} {grab_badge} {loop_badge}  {:.0} BPM",
+                    "\x1b[1m{}: {}\x1b[0m  {} ({})  DLY:{}  {hold_badge} {loop_badge}  {:.0} BPM",
                     ui.synth_prog.number(),
                     ui.synth_prog.name(),
                     ui.scale_name,
@@ -533,7 +525,7 @@ fn render(
     }
     out.push_str("\x1b[K\n");
     out.push_str(
-        "\x1b[90m[1-8]Prog [m]FX/Synth [Space]Hold [b]Bypass [a]Attach [g]Grab [t]Tare [+/-]BPM [q]Quit\x1b[0m\x1b[K\n\x1b[J",
+        "\x1b[90m[1-8]Prog [m]FX/Synth [Space]Hold/Lock [b]Bypass [a]Attach [t]Tare [+/-]BPM [q]Quit\x1b[0m\x1b[K\n\x1b[J",
     );
 }
 

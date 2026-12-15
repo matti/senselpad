@@ -35,7 +35,7 @@ fn main() {
             }
         }
         Command::Run(opts) => {
-            let evdev = TouchpadInput::start(opts.grab);
+            let evdev = TouchpadInput::start();
             let hid = SenselForceFeed::start();
             let session = AudioSession::start(
                 opts.mode,

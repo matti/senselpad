@@ -124,7 +124,7 @@
 
     <rect y="136" width="260" height="148" rx="10" fill="#101320" stroke="#232842"/>
     <text x="14" y="160" fill="#ff3b9a" font-size="11" font-weight="700">TOUCHPAD + FORCE FUSION</text>
-    <text x="14" y="183" fill="#e8ecf8" font-size="11">evdev ABS_MT + EVIOCGRAB [g]</text>
+    <text x="14" y="183" fill="#e8ecf8" font-size="11">evdev ABS_MT (passive, no grab)</text>
     <text x="14" y="201" fill="#e8ecf8" font-size="11">CAP20x30 raw blob fallback</text>
     <text x="14" y="219" fill="#f7b733" font-size="11">10-sensor Force Ring -&gt; Z</text>
     <text x="14" y="237" fill="#8490b3" font-size="10">Strictly read-only Report ID 9</text>

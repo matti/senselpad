@@ -13,7 +13,7 @@ Zero web UI. Zero bloat (`libc` is the only crate dependency).
 Start `senselpad`, hit play on Spotify, and sculpt the live sound directly from your touchpad:
 
 1. **Automatic PipeWire FX Routing:** `senselpad` loads a temporary 48 kHz `float32le` virtual sink (`senselpad_fx`), automatically moves Spotify (or any `--app NAME` / `--all` stream) through its real-time Rust DSP chain, streams the processed stereo audio out to your speakers or headphones, and cleanly restores every stream back to the hardware sink on exit.
-2. **Touchpad X/Y/Z Hardware Fusion:** combines `evdev` multi-touch (`EVIOCGRAB` enabled by default, toggle with `g`), a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and 10 discrete perimeter force sensors summed into continuous pressure expression `Z`.
+2. **Touchpad X/Y/Z Hardware Fusion:** listens passively to `evdev` multi-touch (never grabbing your touchpad, so desktop navigation keeps working seamlessly), pairs with a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and sums 10 discrete perimeter force sensors into continuous pressure expression `Z`.
 3. **24-Bit Terminal Console + Live 20-Band Spectrum:** glowing capacitive heatmap, finger crosshairs, exact live Hz/dB/Q readouts, `45 Hz .. 14 kHz` log-spaced spectrum analyzer, `IN`/`OUT` VU meters, `HOLD` latch (`Space`), and clean dry `BYPASS` (`b`).
 
 ## 8 Live Audio FX & EQ Programs (`fx` mode, default)
@@ -50,13 +50,12 @@ Press **`m`** at any time to switch into standalone synthesizer mode with 8 scal
 |---|---|
 | `1..8` | Select active FX/EQ program (or synth program in Synth mode) |
 | `m` | Toggle live between `FX` (PipeWire audio) and `SYNTH` modes |
-| `Space` / `h` | Toggle `HOLD` latch (freeze active EQ/FX coordinates or synth voices) |
+| `Space` / `h` | Toggle `HOLD` latch (lock EQ/FX coordinates while browsing other apps) |
 | `b` | Toggle clean dry bypass (in `FX` mode) |
 | `l` / `c` | Cycle / clear 4-bar Looper (`SYNTH`) or engage Beat Roll (`FX`) |
 | `s` / `r` | Cycle musical scale / root note (`SYNTH` mode) |
 | `d` | Cycle ping-pong delay (`SYNTH`) or jump to `Dub Echo Send` (`FX`) |
 | `a` | Re-scan and attach matching PipeWire audio streams |
-| `g` | Toggle exclusive touchpad grab (`EVIOCGRAB`) |
 | `t` | Tare resting capacitive + force baseline |
 | `+` / `-` | Adjust tempo (`60..200 BPM`) |
 | `q` / `Esc` | Quit cleanly, release grab, and restore audio routing |
@@ -65,7 +64,7 @@ Press **`m`** at any time to switch into standalone synthesizer mode with 8 scal
 
 - **Zero orphaned sinks or broken audio:** on exit, `SIGINT`, or `SIGTERM`, `PipeWireRouter::restore()` moves every redirected stream back to the original hardware sink, sweeps any stream remaining on `senselpad_fx`, unloads the temporary `module-null-sink`, and terminates helper `pw-cat` streams cleanly.
 - **Strictly read-only HID protocol:** every Report ID 9 register command in `build_read_cmd` hardcodes bit 7 (`0x80`); zero register writes or flash operations are ever emitted, so userspace daemons (like `nippled`) keep working undisturbed.
-- **Guaranteed ungrab:** `EVIOCGRAB` is explicitly released (`0`) on thread exit and `Drop`, returning cursor control immediately when quitting.
+- **Zero cursor trapping:** `evdev` opens in passive read-only mode (no `EVIOCGRAB`), and pressing `Space` (`HOLD`) locks the active EQ/FX coordinates so you can switch tracks in Spotify without disturbing your sound.
 
 ## Quick Start
 
@@ -107,9 +106,6 @@ senselpad fx --app firefox
 
 # Standalone 48 kHz polyphonic synth + 4-bar looper
 senselpad synth
-
-# Passive listen without grabbing desktop mouse cursor
-senselpad --no-grab
 ```
 
 ## Related

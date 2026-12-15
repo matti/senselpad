@@ -394,6 +394,12 @@ impl KaossFxEngine {
     }
 
     pub fn update_touches(&mut self, touches: &[TouchInput], global_force_z: f32) {
+        if self.hold {
+            // While HOLD is active, keep FX/EQ coordinates locked so the user can move the
+            // pointer freely across apps without altering the sculpted sound.
+            self.active = !touches.is_empty();
+            return;
+        }
         if let Some(t) = touches.first() {
             self.active = true;
             self.x = t.x.clamp(0.0, 1.0);
@@ -401,10 +407,8 @@ impl KaossFxEngine {
             self.z = t.force_z.max(global_force_z).clamp(0.0, 1.0);
         } else {
             self.active = false;
-            if !self.hold {
-                self.z = 0.0;
-                self.repeat_locked = false;
-            }
+            self.z = 0.0;
+            self.repeat_locked = false;
         }
     }
 
@@ -981,5 +985,32 @@ mod tests {
             high_avg2 > low_avg2 * 2.5,
             "high={high_avg2} low={low_avg2}"
         );
+    }
+
+    #[test]
+    fn hold_locks_fx_coordinates_against_subsequent_pointer_movement() {
+        let mut fx = KaossFxEngine::new();
+        fx.update_touches(
+            &[TouchInput {
+                id: 1,
+                x: 0.18,
+                y: 0.77,
+                force_z: 0.52,
+            }],
+            0.52,
+        );
+        fx.toggle_hold();
+        fx.update_touches(
+            &[TouchInput {
+                id: 2,
+                x: 0.91,
+                y: 0.05,
+                force_z: 0.0,
+            }],
+            0.0,
+        );
+        assert!((fx.x - 0.18).abs() < 1e-6);
+        assert!((fx.y - 0.77).abs() < 1e-6);
+        assert!((fx.z - 0.52).abs() < 1e-6);
     }
 }

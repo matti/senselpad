@@ -14,7 +14,6 @@ pub enum PlayMode {
 pub struct RunOpts {
     pub mode: PlayMode,
     pub filter: AppFilter,
-    pub grab: bool,
     pub audio: bool,
     pub bpm: u16,
     pub fx_program: FxProgram,
@@ -43,7 +42,6 @@ where
         return Ok(Command::Run(RunOpts {
             mode: PlayMode::Fx,
             filter: AppFilter::App("spotify".to_owned()),
-            grab: true,
             audio: true,
             bpm: 124,
             fx_program: FxProgram::DjFilter,
@@ -67,7 +65,6 @@ where
     };
 
     let mut filter = AppFilter::App("spotify".to_owned());
-    let mut grab = true;
     let mut audio = true;
     let mut bpm = 124u16;
     let mut fx_program = FxProgram::DjFilter;
@@ -88,8 +85,6 @@ where
                 filter = AppFilter::All;
                 mode = PlayMode::Fx;
             }
-            "--grab" => grab = true,
-            "--no-grab" => grab = false,
             "--no-audio" => audio = false,
             "--bpm" => {
                 let val = raw
@@ -124,7 +119,6 @@ where
     Ok(Command::Run(RunOpts {
         mode,
         filter,
-        grab,
         audio,
         bpm,
         fx_program,
@@ -137,8 +131,8 @@ pub fn help_text() -> &'static str {
 
 USAGE:
   senselpad [OPTIONS]
-  senselpad fx [--app <name> | --all] [--no-grab] [--no-audio] [--bpm 60..200] [--program 1..8]
-  senselpad synth [--no-grab] [--no-audio] [--bpm 60..200] [--program 1..8]
+  senselpad fx [--app <name> | --all] [--no-audio] [--bpm 60..200] [--program 1..8]
+  senselpad synth [--no-audio] [--bpm 60..200] [--program 1..8]
   senselpad programs
 
 MODES:
@@ -149,13 +143,12 @@ MODES:
 KEYS:
   1..8       Select FX/EQ program (or synth program in Synth mode)
   m          Toggle FX (PipeWire audio) / SYNTH mode live
-  Space / h  HOLD latch (lock EQ/FX position or synth note)
+  Space / h  HOLD latch (lock EQ/FX coordinates while browsing other apps)
   b          Clean dry bypass (in FX mode)
   l / c      Cycle / clear 4-bar Looper (Synth mode)
   s / r      Cycle scale / root note (Synth mode)
   d          Cycle ping-pong delay (Synth mode)
   a          Rescan & attach matching PipeWire audio streams
-  g          Toggle exclusive touchpad grab (EVIOCGRAB)
   t          Tare resting force baseline
   + / -      Adjust BPM
   q / Esc    Quit cleanly and restore all audio streams to hardware sink
@@ -173,7 +166,6 @@ mod tests {
             Command::Run(RunOpts {
                 mode: PlayMode::Fx,
                 filter: AppFilter::App("spotify".to_owned()),
-                grab: true,
                 audio: true,
                 bpm: 124,
                 fx_program: FxProgram::DjFilter,
@@ -182,11 +174,10 @@ mod tests {
         );
 
         assert_eq!(
-            parse_args(["senselpad", "fx", "--all", "--program", "2", "--no-grab"]).unwrap(),
+            parse_args(["senselpad", "fx", "--all", "--program", "2"]).unwrap(),
             Command::Run(RunOpts {
                 mode: PlayMode::Fx,
                 filter: AppFilter::All,
-                grab: false,
                 audio: true,
                 bpm: 124,
                 fx_program: FxProgram::IsolatorEq,
@@ -199,7 +190,6 @@ mod tests {
             Command::Run(RunOpts {
                 mode: PlayMode::Synth,
                 filter: AppFilter::App("spotify".to_owned()),
-                grab: true,
                 audio: true,
                 bpm: 138,
                 fx_program: FxProgram::DjFilter,

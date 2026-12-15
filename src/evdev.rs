@@ -1,5 +1,5 @@
-//! Non-blocking evdev multitouch reader with runtime-toggleable `EVIOCGRAB` so
-//! the touchpad can act as a dedicated Kaoss Pad without moving the desktop cursor.
+//! Passive, non-blocking evdev multitouch reader (never grabs the touchpad, so desktop cursor
+//! and gestures remain free while sculpting audio or synth expressions).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -30,8 +30,6 @@ const MT_TOOL_FINGER: i32 = 0;
 const MT_TOOL_PALM: i32 = 2;
 const MAX_SLOTS: usize = 10;
 
-const EVIOCGRAB: libc::Ioctl = 0x4004_4590_u32 as libc::Ioctl;
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct InputAbsInfo {
@@ -60,7 +58,6 @@ pub struct TouchFinger {
 #[derive(Debug, Clone, Default)]
 pub struct EvdevTouchSnapshot {
     pub available: bool,
-    pub grabbed: bool,
     pub device_name: String,
     pub fingers: Vec<TouchFinger>,
     pub palm_count: usize,
@@ -88,21 +85,18 @@ impl Default for SlotState {
 
 pub struct TouchpadInput {
     snapshot: Arc<Mutex<EvdevTouchSnapshot>>,
-    grab_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl TouchpadInput {
-    pub fn start(initial_grab: bool) -> Self {
+    pub fn start() -> Self {
         let snapshot = Arc::new(Mutex::new(EvdevTouchSnapshot::default()));
-        let grab_wanted = Arc::new(AtomicBool::new(initial_grab));
         let stop = Arc::new(AtomicBool::new(false));
 
         let Ok((path, name)) = find_touchpad_evdev() else {
             return Self {
                 snapshot,
-                grab_wanted,
                 stop,
                 handle: None,
             };
@@ -114,7 +108,6 @@ impl TouchpadInput {
         else {
             return Self {
                 snapshot,
-                grab_wanted,
                 stop,
                 handle: None,
             };
@@ -138,28 +131,16 @@ impl TouchpadInput {
         }
 
         let snap_bg = Arc::clone(&snapshot);
-        let grab_bg = Arc::clone(&grab_wanted);
         let stop_bg = Arc::clone(&stop);
         let handle = thread::spawn(move || {
-            run_evdev_loop(file, x_max, y_max, init_slot, snap_bg, grab_bg, stop_bg);
+            run_evdev_loop(file, x_max, y_max, init_slot, snap_bg, stop_bg);
         });
 
         Self {
             snapshot,
-            grab_wanted,
             stop,
             handle: Some(handle),
         }
-    }
-
-    pub fn set_grab(&self, grab: bool) {
-        self.grab_wanted.store(grab, Ordering::Relaxed);
-    }
-
-    pub fn toggle_grab(&self) -> bool {
-        let next = !self.grab_wanted.load(Ordering::Relaxed);
-        self.grab_wanted.store(next, Ordering::Relaxed);
-        next
     }
 
     pub fn snapshot(&self) -> EvdevTouchSnapshot {
@@ -169,7 +150,6 @@ impl TouchpadInput {
 
 impl Drop for TouchpadInput {
     fn drop(&mut self) {
-        self.grab_wanted.store(false, Ordering::Relaxed);
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
@@ -217,19 +197,12 @@ fn query_abs(fd: i32, code: u16) -> Option<InputAbsInfo> {
     if rc >= 0 { Some(info) } else { None }
 }
 
-fn apply_grab(fd: i32, want: bool) -> bool {
-    let arg: libc::c_int = i32::from(want);
-    let rc = unsafe { libc::ioctl(fd, EVIOCGRAB, arg) };
-    rc >= 0 && want
-}
-
 fn run_evdev_loop(
     mut file: File,
     x_max: i32,
     y_max: i32,
     init_slot: usize,
     snapshot: Arc<Mutex<EvdevTouchSnapshot>>,
-    grab_wanted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
     let mut slots = [SlotState::default(); MAX_SLOTS];
@@ -240,24 +213,8 @@ fn run_evdev_loop(
     let mut event_count = 0u64;
     let ev_size = size_of::<libc::input_event>();
     let mut raw = [0u8; 64 * size_of::<libc::input_event>()];
-    let mut grab_active = false;
-
-    if grab_wanted.load(Ordering::Relaxed) {
-        grab_active = apply_grab(file.as_raw_fd(), true);
-        if let Ok(mut guard) = snapshot.lock() {
-            guard.grabbed = grab_active;
-        }
-    }
 
     while !stop.load(Ordering::Relaxed) {
-        let want = grab_wanted.load(Ordering::Relaxed);
-        if want != grab_active {
-            grab_active = apply_grab(file.as_raw_fd(), want);
-            if let Ok(mut guard) = snapshot.lock() {
-                guard.grabbed = grab_active;
-            }
-        }
-
         let mut pfd = libc::pollfd {
             fd: file.as_raw_fd(),
             events: libc::POLLIN,
@@ -348,13 +305,6 @@ fn run_evdev_loop(
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
-        }
-    }
-
-    if grab_active {
-        let _ = apply_grab(file.as_raw_fd(), false);
-        if let Ok(mut guard) = snapshot.lock() {
-            guard.grabbed = false;
         }
     }
 }
