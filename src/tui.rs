@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::audio::AudioSession;
 use crate::cli::PlayMode;
+use crate::desktop_pad::{DesktopTouchpadGuard, PadMode};
 use crate::dsp::{LooperState, Program, fuse_touches};
 use crate::evdev::TouchpadInput;
 use crate::fx::{FxProgram, SPECTRUM_BANDS};
@@ -105,6 +106,7 @@ pub fn run(
     session: &AudioSession,
     evdev: &TouchpadInput,
     hid: &SenselForceFeed,
+    desktop_pad: &mut DesktopTouchpadGuard,
 ) -> Result<(), String> {
     STOP_TUI.store(false, Ordering::Relaxed);
     unsafe {
@@ -124,6 +126,9 @@ pub fn run(
                 match b {
                     b'q' | b'Q' | 0x1b | 0x03 => {
                         STOP_TUI.store(true, Ordering::Relaxed);
+                    }
+                    b'g' | b'G' | b'\t' => {
+                        desktop_pad.toggle();
                     }
                     b'1'..=b'8' => {
                         let num = b - b'0';
@@ -223,12 +228,22 @@ pub fn run(
 
         let ev_snap = evdev.snapshot();
         let hid_snap = hid.snapshot();
-        let (touches, input_source) = fuse_touches(&ev_snap, &hid_snap, None);
-        session.update_touches(&touches, hid_snap.force_z);
+        let pad_mode = desktop_pad.mode();
+        let cursor_suppressed = desktop_pad.cursor_suppressed();
+        let (touches, input_source, force_z) = match pad_mode {
+            PadMode::Kaoss => {
+                let (t, src) = fuse_touches(&ev_snap, &hid_snap, None);
+                (t, src, hid_snap.force_z)
+            }
+            PadMode::Desktop => (Vec::new(), "PAUSED", 0.0),
+        };
+        session.update_touches(&touches, force_z);
 
         let snap_view = if let Ok(g) = session.state.lock() {
             Some(UiSnapshot {
                 mode: g.mode.clone(),
+                pad_mode,
+                cursor_suppressed,
                 fx_prog: g.fx.program,
                 synth_prog: g.synth.program,
                 fx_readout: g.fx.param_readout(),
@@ -280,6 +295,8 @@ pub fn run(
 
 struct UiSnapshot {
     mode: PlayMode,
+    pad_mode: PadMode,
+    cursor_suppressed: bool,
     fx_prog: FxProgram,
     synth_prog: Program,
     fx_readout: String,
@@ -320,6 +337,11 @@ fn render(
     let mode_badge = match ui.mode {
         PlayMode::Fx => format!("\x1b[1;30;45m FX: {filter_label} \x1b[0m"),
         PlayMode::Synth => "\x1b[1;30;46m SYNTH \x1b[0m".to_owned(),
+    };
+    let pad_badge = match ui.pad_mode {
+        PadMode::Kaoss if ui.cursor_suppressed => "\x1b[1;30;42m PAD:KAOSS (cursor off) \x1b[0m",
+        PadMode::Kaoss => "\x1b[1;30;42m PAD:KAOSS \x1b[0m",
+        PadMode::Desktop => "\x1b[1;30;43m PAD:DESKTOP (paused) \x1b[0m",
     };
     let hold_on = match ui.mode {
         PlayMode::Fx => ui.fx_hold,
@@ -384,7 +406,7 @@ fn render(
 
     let _ = writeln!(
         out,
-        "\x1b[1;38;2;255;70;170msenselpad\x1b[0m {mode_badge}  {prog_line}\x1b[K"
+        "\x1b[1;38;2;255;70;170msenselpad\x1b[0m {mode_badge} {pad_badge}  {prog_line}\x1b[K"
     );
     let _ = writeln!(
         out,
@@ -525,7 +547,7 @@ fn render(
     }
     out.push_str("\x1b[K\n");
     out.push_str(
-        "\x1b[90m[1-8]Prog [m]FX/Synth [Space]Hold/Lock [b]Bypass [a]Attach [t]Tare [+/-]BPM [q]Quit\x1b[0m\x1b[K\n\x1b[J",
+        "\x1b[90m[1-8]Prog [g/Tab]Kaoss/Desktop [m]FX/Synth [Space]Hold [b]Bypass [a]Attach [t]Tare [+/-]BPM [q]Quit\x1b[0m\x1b[K\n\x1b[J",
     );
 }
 

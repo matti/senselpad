@@ -13,7 +13,7 @@ Zero web UI. Zero bloat (`libc` is the only crate dependency).
 Start `senselpad`, hit play on Spotify, and sculpt the live sound directly from your touchpad:
 
 1. **Automatic PipeWire FX Routing:** `senselpad` loads a temporary 48 kHz `float32le` virtual sink (`senselpad_fx`), automatically moves Spotify (or any `--app NAME` / `--all` stream) through its real-time Rust DSP chain, streams the processed stereo audio out to your speakers or headphones, and cleanly restores every stream back to the hardware sink on exit.
-2. **Touchpad X/Y/Z Hardware Fusion:** listens passively to `evdev` multi-touch (never grabbing your touchpad, so desktop navigation keeps working seamlessly), pairs with a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and sums 10 discrete perimeter force sensors into continuous pressure expression `Z`.
+2. **Touchpad X/Y/Z Hardware Fusion & `KAOSS <-> DESKTOP` Toggle:** reads passive `evdev` multi-touch (never kernel `EVIOCGRAB`) plus a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and sums 10 perimeter force sensors into continuous pressure `Z`. Press **`g`** or **`Tab`** at any time to switch between **`KAOSS`** (desktop cursor disabled via GNOME `send-events` so the pad drives `senselpad` exclusively) and **`DESKTOP`** (normal mouse restored, `senselpad` input paused without quitting).
 3. **24-Bit Terminal Console + Live 20-Band Spectrum:** glowing capacitive heatmap, finger crosshairs, exact live Hz/dB/Q readouts, `45 Hz .. 14 kHz` log-spaced spectrum analyzer, `IN`/`OUT` VU meters, `HOLD` latch (`Space`), and clean dry `BYPASS` (`b`).
 
 ## 8 Live Audio FX & EQ Programs (`fx` mode, default)
@@ -49,6 +49,7 @@ Press **`m`** at any time to switch into standalone synthesizer mode with 8 scal
 | Key | Action |
 |---|---|
 | `1..8` | Select active FX/EQ program (or synth program in Synth mode) |
+| `g` / `Tab` | Toggle `KAOSS` (desktop cursor off) <-> `DESKTOP` (normal mouse, pad paused) |
 | `m` | Toggle live between `FX` (PipeWire audio) and `SYNTH` modes |
 | `Space` / `h` | Toggle `HOLD` latch (lock EQ/FX coordinates while browsing other apps) |
 | `b` | Toggle clean dry bypass (in `FX` mode) |
@@ -58,13 +59,13 @@ Press **`m`** at any time to switch into standalone synthesizer mode with 8 scal
 | `a` | Re-scan and attach matching PipeWire audio streams |
 | `t` | Tare resting capacitive + force baseline |
 | `+` / `-` | Adjust tempo (`60..200 BPM`) |
-| `q` / `Esc` | Quit cleanly, release grab, and restore audio routing |
+| `q` / `Esc` | Quit cleanly, restore desktop touchpad and audio routing |
 
 ## PipeWire Audio Pipeline & Safety
 
 - **Zero orphaned sinks or broken audio:** on exit, `SIGINT`, or `SIGTERM`, `PipeWireRouter::restore()` moves every redirected stream back to the original hardware sink, sweeps any stream remaining on `senselpad_fx`, unloads the temporary `module-null-sink`, and terminates helper `pw-cat` streams cleanly.
 - **Strictly read-only HID protocol:** every Report ID 9 register command in `build_read_cmd` hardcodes bit 7 (`0x80`); zero register writes or flash operations are ever emitted, so userspace daemons (like `nippled`) keep working undisturbed.
-- **Zero cursor trapping:** `evdev` opens in passive read-only mode (no `EVIOCGRAB`), and pressing `Space` (`HOLD`) locks the active EQ/FX coordinates so you can switch tracks in Spotify without disturbing your sound.
+- **Clean `KAOSS <-> DESKTOP` switching without `EVIOCGRAB`:** `evdev` stays strictly passive read-only (zero `libevdev` tracking-ID desync in `gnome-shell`). Instead, `DesktopTouchpadGuard` toggles GNOME `org.gnome.desktop.peripherals.touchpad send-events` (`disabled` in `KAOSS` mode, restored on `DESKTOP` mode or exit). In `DESKTOP` mode, touchpad input to `senselpad` pauses without quitting so browsing apps never disturbs your audio; PipeWire routing stays active and `HOLD` (`Space`) preserves any locked FX.
 
 ## Quick Start
 
@@ -91,8 +92,11 @@ cargo build --release
 ### 3. Usage
 
 ```sh
-# Route Spotify through live Kaoss EQ/FX (default mode)
+# Route Spotify through live Kaoss EQ/FX (default KAOSS mode)
 senselpad
+
+# Start in DESKTOP mode (normal mouse, senselpad paused; toggle via g / Tab)
+senselpad --desktop
 
 # Start immediately with 3-Band Isolator EQ or Parametric EQ
 senselpad fx --program 2

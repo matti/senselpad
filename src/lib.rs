@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod cli;
+pub mod desktop_pad;
 pub mod dsp;
 pub mod evdev;
 pub mod fx;

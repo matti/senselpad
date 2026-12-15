@@ -1,5 +1,6 @@
 //! Pure CLI argument parser for `senselpad`.
 
+use crate::desktop_pad::PadMode;
 use crate::dsp::Program;
 use crate::fx::FxProgram;
 use crate::pipewire::AppFilter;
@@ -13,6 +14,7 @@ pub enum PlayMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunOpts {
     pub mode: PlayMode,
+    pub pad_mode: PadMode,
     pub filter: AppFilter,
     pub audio: bool,
     pub bpm: u16,
@@ -41,6 +43,7 @@ where
     if raw.is_empty() {
         return Ok(Command::Run(RunOpts {
             mode: PlayMode::Fx,
+            pad_mode: PadMode::Kaoss,
             filter: AppFilter::App("spotify".to_owned()),
             audio: true,
             bpm: 124,
@@ -64,6 +67,7 @@ where
         other => return Err(format!("unknown subcommand `{other}` (run with --help)")),
     };
 
+    let mut pad_mode = PadMode::Kaoss;
     let mut filter = AppFilter::App("spotify".to_owned());
     let mut audio = true;
     let mut bpm = 124u16;
@@ -73,6 +77,7 @@ where
     let mut i = start_idx;
     while i < raw.len() {
         match raw[i].as_str() {
+            "--desktop" => pad_mode = PadMode::Desktop,
             "--app" => {
                 let val = raw
                     .get(i + 1)
@@ -118,6 +123,7 @@ where
 
     Ok(Command::Run(RunOpts {
         mode,
+        pad_mode,
         filter,
         audio,
         bpm,
@@ -131,8 +137,8 @@ pub fn help_text() -> &'static str {
 
 USAGE:
   senselpad [OPTIONS]
-  senselpad fx [--app <name> | --all] [--no-audio] [--bpm 60..200] [--program 1..8]
-  senselpad synth [--no-audio] [--bpm 60..200] [--program 1..8]
+  senselpad fx [--app <name> | --all] [--desktop] [--no-audio] [--bpm 60..200] [--program 1..8]
+  senselpad synth [--desktop] [--no-audio] [--bpm 60..200] [--program 1..8]
   senselpad programs
 
 MODES:
@@ -140,8 +146,12 @@ MODES:
   synth          48 kHz stereo polyphonic Kaoss synthesizer + 4-bar looper
   programs       List all 8 FX/EQ programs and 8 synth programs
 
+OPTIONS:
+  --desktop      Start in DESKTOP mode (normal mouse, senselpad paused; toggle via g / Tab)
+
 KEYS:
   1..8       Select FX/EQ program (or synth program in Synth mode)
+  g / Tab    Toggle KAOSS (desktop cursor off) <-> DESKTOP (normal mouse, pad paused)
   m          Toggle FX (PipeWire audio) / SYNTH mode live
   Space / h  HOLD latch (lock EQ/FX coordinates while browsing other apps)
   b          Clean dry bypass (in FX mode)
@@ -151,7 +161,7 @@ KEYS:
   a          Rescan & attach matching PipeWire audio streams
   t          Tare resting force baseline
   + / -      Adjust BPM
-  q / Esc    Quit cleanly and restore all audio streams to hardware sink
+  q / Esc    Quit cleanly, restore desktop touchpad and audio streams
 "
 }
 
@@ -165,6 +175,7 @@ mod tests {
             parse_args(["senselpad"]).unwrap(),
             Command::Run(RunOpts {
                 mode: PlayMode::Fx,
+                pad_mode: PadMode::Kaoss,
                 filter: AppFilter::App("spotify".to_owned()),
                 audio: true,
                 bpm: 124,
@@ -177,6 +188,7 @@ mod tests {
             parse_args(["senselpad", "fx", "--all", "--program", "2"]).unwrap(),
             Command::Run(RunOpts {
                 mode: PlayMode::Fx,
+                pad_mode: PadMode::Kaoss,
                 filter: AppFilter::All,
                 audio: true,
                 bpm: 124,
@@ -189,9 +201,23 @@ mod tests {
             parse_args(["senselpad", "synth", "--bpm", "138"]).unwrap(),
             Command::Run(RunOpts {
                 mode: PlayMode::Synth,
+                pad_mode: PadMode::Kaoss,
                 filter: AppFilter::App("spotify".to_owned()),
                 audio: true,
                 bpm: 138,
+                fx_program: FxProgram::DjFilter,
+                synth_program: Program::AcidBass,
+            })
+        );
+
+        assert_eq!(
+            parse_args(["senselpad", "--desktop"]).unwrap(),
+            Command::Run(RunOpts {
+                mode: PlayMode::Fx,
+                pad_mode: PadMode::Desktop,
+                filter: AppFilter::App("spotify".to_owned()),
+                audio: true,
+                bpm: 124,
                 fx_program: FxProgram::DjFilter,
                 synth_program: Program::AcidBass,
             })
