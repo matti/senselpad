@@ -1,5 +1,7 @@
 # senselpad
 
+[![CI](https://github.com/matti/senselpad/actions/workflows/ci.yml/badge.svg)](https://github.com/matti/senselpad/actions/workflows/ci.yml)
+
 Pure 100% Rust terminal Korg Kaoss Pad **Live Audio FX + EQ Processor** and polyphonic synthesizer for Sensel/Cirque haptic touchpads on Linux (`2C2F:*`, built for ThinkPad X1 Carbon Gen 14 `SNSL0035:00 2C2F:0035` / `AN1`).
 
 Zero web UI. Zero bloat (`libc` is the only crate dependency).
@@ -10,8 +12,8 @@ Zero web UI. Zero bloat (`libc` is the only crate dependency).
 
 Start `senselpad`, hit play on Spotify, and sculpt the live sound directly from your touchpad:
 
-1. **Automatic PipeWire FX Routing:** `senselpad` creates a temporary 48 kHz `float32le` virtual sink (`senselpad_fx`), automatically moves Spotify (or any `--app NAME` / `--all` stream) into its real-time Rust DSP chain, streams the processed stereo audio out to your speakers/headphones, and cleanly restores every stream back to the hardware sink on exit.
-2. **Touchpad X/Y/Z Hardware Fusion:** combines `evdev` multi-touch (`EVIOCGRAB` enabled by default, toggle with `g`), a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and 10 perimeter force sensors summed into continuous expression `Z`.
+1. **Automatic PipeWire FX Routing:** `senselpad` loads a temporary 48 kHz `float32le` virtual sink (`senselpad_fx`), automatically moves Spotify (or any `--app NAME` / `--all` stream) through its real-time Rust DSP chain, streams the processed stereo audio out to your speakers or headphones, and cleanly restores every stream back to the hardware sink on exit.
+2. **Touchpad X/Y/Z Hardware Fusion:** combines `evdev` multi-touch (`EVIOCGRAB` enabled by default, toggle with `g`), a direct `20x30` capacitive blob tracker fallback (`CAP20x30`) from Sensel's read-only HID Report ID 9 (`0x020F`), and 10 discrete perimeter force sensors summed into continuous pressure expression `Z`.
 3. **24-Bit Terminal Console + Live 20-Band Spectrum:** glowing capacitive heatmap, finger crosshairs, exact live Hz/dB/Q readouts, `45 Hz .. 14 kHz` log-spaced spectrum analyzer, `IN`/`OUT` VU meters, `HOLD` latch (`Space`), and clean dry `BYPASS` (`b`).
 
 ## 8 Live Audio FX & EQ Programs (`fx` mode, default)
@@ -19,17 +21,75 @@ Start `senselpad`, hit play on Spotify, and sculpt the live sound directly from 
 | Key | Name | X Axis | Y Axis | Force Z |
 |---|---|---|---|---|
 | `1` | **DJ LP/HP Filter** | Lowpass (left) <-> Flat <-> Highpass (right) | Resonance `Q` | Analog `tanh` drive |
-| `2` | **3-Band Isolator** | Low `<250Hz` <-> Mid `<2.8k` <-> High | `-24 dB` Kill .. `+12 dB` Boost | Low-mid punch |
+| `2` | **3-Band Isolator** | Low `<250 Hz` <-> Mid `<2.8 kHz` <-> High | `-24 dB` Kill .. `+12 dB` Boost | Low-mid punch |
 | `3` | **Parametric EQ** | `55 Hz .. 12 kHz` log sweep | `-20 dB` Cut .. `+18 dB` Boost | Band sharpness `Q` |
 | `4` | **Vocal Formant** | Vowel morph `A-E-I-O-U` | Formant resonance | Bite & drive |
 | `5` | **Dub Echo Send** | Beat sync (`1/16 .. 1/2`) | Feedback + tape damping | Echo throw send |
 | `6` | **Beat Roll/Loop** | Stutter roll (`1/32 .. 1/2` bar) | Lowpass sweep | Bitcrush grit |
-| `7` | **Bitcrush Lo-Fi** | Sample-rate crush (`48k .. 1.3k`) | Bit depth (`16 .. 3 bit`) | Vinyl saturation |
+| `7` | **Bitcrush Lo-Fi** | Sample-rate crush (`48 kHz .. 1.3 kHz`) | Bit depth (`16 .. 3 bit`) | Vinyl saturation |
 | `8` | **Jet Flanger** | Comb delay (`0.35 .. 7.8 ms`) | Resonant feedback | Stereo jet depth |
 
-Press **`m`** at any time to switch into **Synth Mode** (8 standalone polyphonic synths + BPM ping-pong delay + 4-bar overdub looper).
+## 8 Polyphonic Synth Programs (`synth` mode, press `m`)
 
-## Usage
+Press **`m`** at any time to switch into standalone synthesizer mode with 8 scales (`Min Pent`, `Dorian`, `Phrygian`, `Maj Pent`, `Hirajoshi`, `Harm Min`, `Chromatic`, `Ribbon Free`), BPM ping-pong tape delay (`d`), and a 4-bar overdub stereo looper (`l` / `c`):
+
+| Key | Name | X Axis | Y Axis | Force Z |
+|---|---|---|---|---|
+| `1` | **Acid 303** | Bass pitch | 2-pole SVF cutoff | Resonance + overdrive |
+| `2` | **Supersaw** | Lead pitch | Filter brightness | Vibrato + crunch |
+| `3` | **Space Pad** | Poly chord voice | Shimmer brightness | Harmonic swell |
+| `4` | **FM Glass** | Bell pitch | FM mod index | Overtone bloom |
+| `5` | **Kaoss Arp** | Arp root note | Filter + octave hop | 16th-note gate punch |
+| `6` | **Glitch Grain** | Base pitch | Sample crush depth | Pitch chaos + stutter |
+| `7` | **Dub Chord** | Minor 7th stab | Band/LP filter sweep | Tape saturation |
+| `8` | **Sub Drone** | Deep sub + fifth | Formant sweep | Analog noise grit |
+
+## Keyboard Controls
+
+| Key | Action |
+|---|---|
+| `1..8` | Select active FX/EQ program (or synth program in Synth mode) |
+| `m` | Toggle live between `FX` (PipeWire audio) and `SYNTH` modes |
+| `Space` / `h` | Toggle `HOLD` latch (freeze active EQ/FX coordinates or synth voices) |
+| `b` | Toggle clean dry bypass (in `FX` mode) |
+| `l` / `c` | Cycle / clear 4-bar Looper (`SYNTH`) or engage Beat Roll (`FX`) |
+| `s` / `r` | Cycle musical scale / root note (`SYNTH` mode) |
+| `d` | Cycle ping-pong delay (`SYNTH`) or jump to `Dub Echo Send` (`FX`) |
+| `a` | Re-scan and attach matching PipeWire audio streams |
+| `g` | Toggle exclusive touchpad grab (`EVIOCGRAB`) |
+| `t` | Tare resting capacitive + force baseline |
+| `+` / `-` | Adjust tempo (`60..200 BPM`) |
+| `q` / `Esc` | Quit cleanly, release grab, and restore audio routing |
+
+## PipeWire Audio Pipeline & Safety
+
+- **Zero orphaned sinks or broken audio:** on exit, `SIGINT`, or `SIGTERM`, `PipeWireRouter::restore()` moves every redirected stream back to the original hardware sink, sweeps any stream remaining on `senselpad_fx`, unloads the temporary `module-null-sink`, and terminates helper `pw-cat` streams cleanly.
+- **Strictly read-only HID protocol:** every Report ID 9 register command in `build_read_cmd` hardcodes bit 7 (`0x80`); zero register writes or flash operations are ever emitted, so userspace daemons (like `nippled`) keep working undisturbed.
+- **Guaranteed ungrab:** `EVIOCGRAB` is explicitly released (`0`) on thread exit and `Drop`, returning cursor control immediately when quitting.
+
+## Quick Start
+
+### 1. Permissions
+
+Ensure your user belongs to `input` and has access to Sensel `hidraw` and `evdev` nodes, for example via `/etc/udev/rules.d/99-sensel-hidraw.rules`:
+
+```udev
+SUBSYSTEM=="hidraw", SUBSYSTEMS=="hid", ATTRS{id/vendor}=="2c2f", GROUP="input", MODE="0660"
+```
+
+Reload rules (`sudo udevadm control --reload-rules && sudo udevadm trigger`) and verify `/dev/hidraw*` and `/dev/input/event*` group ownership.
+
+### 2. Build and Install
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cargo build --release
+./install.sh
+```
+
+`./install.sh` installs the binary to `~/.local/bin/senselpad`.
+
+### 3. Usage
 
 ```sh
 # Route Spotify through live Kaoss EQ/FX (default mode)
@@ -52,17 +112,9 @@ senselpad synth
 senselpad --no-grab
 ```
 
-## Build & Install
+## Related
 
-Inside Podman (or any standard Rust toolchain):
-
-```sh
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cargo build --release
-./install.sh
-```
-
-Ensure your user is in the `input` group so `/dev/hidraw*` and `/dev/input/event*` are readable.
+- [senselscope](https://github.com/perkelelabs/senselscope) - Read-only HID/evdev inspector and raw capacitive + perimeter force visualizer for Sensel/Cirque haptic touchpads.
 
 ## License
 

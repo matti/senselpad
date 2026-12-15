@@ -3,7 +3,7 @@ name = "senselpad"
 version = "0.1.0"
 edition = "2024"
 description = "Pure Rust Korg Kaoss Pad live PipeWire FX/EQ processor and synthesizer for Sensel/Cirque haptic touchpads"
-repository = "https://github.com/perkelelabs/senselpad"
+repository = "https://github.com/matti/senselpad"
 license = "MIT"
 publish = false
 
